@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html>
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+body { background:#1a6b3a; height:100vh; display:flex; align-items:center; justify-content:center; overflow:hidden; font-family:sans-serif; position:relative; }
+button { padding:12px 28px; background:#fff; border:none; border-radius:20px; font-size:15px; font-weight:700; cursor:pointer; color:#1a6b3a; z-index:10; position:relative; }
+.flying {
+  position:fixed; pointer-events:none; z-index:999;
+  width:60px; height:84px;
+  background:#fff; border-radius:5px; border:1px solid #ccc;
+  box-shadow:0 2px 8px rgba(0,0,0,0.4);
+  font-family:'Arial Black',sans-serif; font-weight:900;
+  display:flex; flex-direction:column; padding:3px;
+}
+.flying .rank { font-size:16px; line-height:0.9; }
+.flying .suit { font-size:30px; flex:1; display:flex; align-items:center; justify-content:center; }
+.flying.red { color:#d32f2f; }
+.flying.black { color:#000; }
+.confetti-piece {
+  position:fixed; pointer-events:none; z-index:998;
+  width:8px; height:12px; border-radius:2px;
+  animation: fall linear forwards;
+}
+@keyframes fall {
+  0%   { transform: translateY(0) rotate(0deg); opacity:1; }
+  100% { transform: translateY(110vh) rotate(720deg); opacity:0; }
+}
+</style>
+<body>
+<button onclick="launch()">Launch</button>
+<script>
+const SUITS=[['♠','black'],['♥','red'],['♦','red'],['♣','black']];
+const RANKS=['A','2','3','4','5','6','7','8','9','10','J','Q','K'];
+const COLORS=['#d4af37','#c0392b','#1a5c38','#1e3a8a','#fff','#f39c12'];
+
+function launchConfetti(){
+  for(let i=0;i<120;i++){
+    setTimeout(()=>{
+      const el=document.createElement('div');
+      el.className='confetti-piece';
+      el.style.left=Math.random()*100+'vw';
+      el.style.top='-12px';
+      el.style.background=COLORS[Math.floor(Math.random()*COLORS.length)];
+      el.style.animationDuration=(1.5+Math.random()*2.5)+'s';
+      el.style.transform=`rotate(${Math.random()*360}deg)`;
+      document.body.appendChild(el);
+      setTimeout(()=>el.remove(), 4000);
+    }, Math.random()*1500);
+  }
+}
+
+function launchCards(){
+  const cx=window.innerWidth/2, cy=60;
+  let delay=0;
+  for(let fi=0;fi<4;fi++){
+    for(let ri=RANKS.length-1;ri>=0;ri--){
+      const [suit,color]=SUITS[fi];
+      const rank=RANKS[ri];
+      ;(function(rank,suit,color,d){
+        setTimeout(()=>{
+          const el=document.createElement('div');
+          el.className='flying '+color;
+          el.innerHTML=`<div class="rank">${rank}</div><div class="suit">${suit}</div>`;
+          el.style.left=(cx-30)+'px';
+          el.style.top=(cy-42)+'px';
+          document.body.appendChild(el);
+          let x=cx-30, y=cy-42;
+          let vx=(Math.random()-0.5)*16;
+          let vy=-(Math.random()*14+4);
+          let angle=0;
+          const spin=(Math.random()-0.5)*20;
+          const gravity=0.55;
+          let last=performance.now();
+          function step(now){
+            const dt=Math.min((now-last)/16,3); last=now;
+            vy+=gravity*dt; x+=vx*dt; y+=vy*dt; angle+=spin*dt;
+            el.style.left=x+'px'; el.style.top=y+'px';
+            el.style.transform=`rotate(${angle}deg)`;
+            const bottom=window.innerHeight-84;
+            if(y>bottom){y=bottom; vy*=-0.5; vx*=0.82;}
+            if(x<-70||x>window.innerWidth+10||(Math.abs(vy)<0.4&&y>=bottom-1)){el.remove();return;}
+            requestAnimationFrame(step);
+          }
+          requestAnimationFrame(step);
+        },d);
+      })(rank,suit,color,delay);
+      delay+=70;
+    }
+  }
+}
+
+function launch(){
+  launchConfetti();
+  launchCards();
+}
+</script>
+</body>
+</html>
