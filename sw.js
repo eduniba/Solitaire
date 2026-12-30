@@ -1,18 +1,32 @@
-const CACHE = 'solitaire-v1';
-const ASSETS = ['./', './icon.png', './manifest.json'];
+const CACHE = 'solitaire-v2';
+const FACES = ['J', 'Q', 'K'].flatMap(rank => ['clubs', 'diamonds', 'hearts', 'spades'].map(suit => `./${rank}_${suit}.webp`));
+const ASSETS = ['./', './icon.png', './manifest.json', ...FACES];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)));
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS.map(url => new Request(url, { cache: 'reload' })))));
   self.skipWaiting();
 });
 
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(keys =>
-    Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))
-  ));
-  self.clients.claim();
+  e.waitUntil(caches.keys()
+    .then(keys => Promise.all(keys.filter(k => k.startsWith('solitaire-') && k !== CACHE).map(k => caches.delete(k))))
+    .then(() => self.clients.claim()));
 });
 
+async function newest(request) {
+  const cache = await caches.open(CACHE);
+  try {
+    const response = await fetch(request, request.mode === 'navigate' ? {} : { cache: 'no-cache' });
+    if (response.ok) await cache.put(request, response.clone());
+    return response;
+  } catch (error) {
+    const saved = await cache.match(request, { ignoreSearch: true });
+    if (saved) return saved;
+    throw error;
+  }
+}
+
 self.addEventListener('fetch', e => {
-  e.respondWith(caches.match(e.request).then(r => r || fetch(e.request)));
+  const url = new URL(e.request.url);
+  if (e.request.method === 'GET' && url.origin === location.origin) e.respondWith(newest(e.request));
 });

@@ -2,7 +2,6 @@
 - slow animation on win on mobile
 - different style while dragging for number and pip
 - github autoload: clear cache with lock button
-- duplicate bug (can't replicate) 
 -->
 
 <!DOCTYPE html>
@@ -25,7 +24,7 @@
     --col-gap:min(10px,1.5vw);
     --card-w:min(70px,calc((100vw - 32px - 6*var(--col-gap))/7));
     --card-h:calc(var(--card-w)*1.4);
-    --radius:6px;
+    --radius:max(6px,calc(var(--card-w)*0.086));
     --gold:#d4af37; --shadow:0 4px 14px rgba(0,0,0,0.45);
   }
   *{box-sizing:border-box;margin:0;padding:0;user-select:none;}
@@ -40,7 +39,7 @@
   .header-left{flex:1;display:flex;flex-direction:column;align-items:flex-start;gap:8px;}
   .header-right{flex:1;display:flex;align-items:center;justify-content:flex-end;gap:12px;}
   #waste-area{display:flex;gap:var(--col-gap);}
-  #waste-area.draw3{margin-right:36px;}
+  #waste-area.draw3{margin-right:max(36px,calc(var(--card-w)*0.515));}
   .foundations-group{display:flex;gap:var(--col-gap);}
   .title{flex:2;font-family:'Playfair Display',serif;font-size:clamp(20px,5vw,32px);letter-spacing:4px;text-align:center;margin:0;background:linear-gradient(to bottom,#f9e29c 0%,var(--gold) 50%,#a67c00 100%);-webkit-background-clip:text;-webkit-text-fill-color:transparent;filter:drop-shadow(0 4px 8px rgba(0,0,0,0.4));}
   .btn{background:transparent;border:1px solid rgba(212,175,55,0.5);color:var(--gold);padding:8px 18px;border-radius:50px;font-family:'DM Mono',monospace;font-size:11px;font-weight:500;text-transform:uppercase;letter-spacing:1px;cursor:pointer;transition:all 0.3s ease;white-space:nowrap;}
@@ -53,7 +52,7 @@
   .toggle-track.on .toggle-thumb{left:20px;background:#fff;}
   .mode-label{font-size:10px;}
 
-  #game{padding:14px 16px;}
+  #game{padding:14px 16px;max-width:calc(7*var(--card-w) + 6*var(--col-gap) + 32px);margin:0 auto;}
   #top-row{display:flex;gap:var(--col-gap);margin-bottom:14px;align-items:flex-start;}
   #tableau-row{display:flex;gap:var(--col-gap);align-items:flex-start;}
   .zone-label{font-size:8px;color:rgba(255,255,255,0.3);letter-spacing:2px;text-transform:uppercase;text-align:center;margin-bottom:3px;}
@@ -89,6 +88,13 @@
   .win-btn:hover{background:var(--felt-light);}
   .confetti-piece{position:fixed;width:8px;height:8px;border-radius:2px;animation:fall linear forwards;z-index:10000;pointer-events:none;}
   @keyframes fall{0%{transform:translateY(-20px) rotate(0deg);opacity:1;}100%{transform:translateY(110vh) rotate(720deg);opacity:0;}}
+
+  @media (min-width:600px){
+    :root{
+      --col-gap:calc(var(--card-w)/7);
+      --card-w:max(70px,min(190px,calc((100vh - 130px)/5.2),calc((100vw - 32px)/7.9)));
+    }
+  }
 
   @media (max-width:480px){
     :root{
@@ -224,7 +230,7 @@ let moves=0,score=0,seconds=0,timer=null,history=[],dragState=null,dragSourceEls
 let autocompleteOffered=false,winnableMode=true,gameWon=false,draw3Mode=false;
 let newGameRunning=false;
 let cardSimplified = window.innerWidth <= 600;
-let moveLock=false;
+let moveLock=false,dragging=false,cancelDrag=null;
 let stuckMode='deadend'; // 'off' | 'deadend' | 'loopdetect'
 const faceImageCache = {}; // 'J_clubs' -> true | false, undefined = not yet checked
 let cardElCache = {}; // 'rank_suit' -> DOM element
@@ -287,7 +293,7 @@ let lastTapKey='',lastTapTime=0;
 const DTAP=350;
 function cardKey(c){return c.rank+c.suit;}
 function onCardTap(key, cb) {
-  if(moveLock) return;
+  if(moveLock||dragging) return;
   if (singleTapMode) {
     cb(); // Execute immediately
     return;
@@ -369,6 +375,7 @@ function undoMove(){
 function newGame(){
   if(newGameRunning)return;
   newGameRunning=true;
+  if(cancelDrag)cancelDrag();
   clearInterval(timer);
   foundations=[[],[],[],[]];waste=[];moves=0;score=0;seconds=0;history=[];
   autocompleteOffered=false;gameWon=false;
@@ -632,13 +639,13 @@ function buildCardEl(card) {
 
     const bodyDiv = document.createElement('div');
     // bodyDiv.style.cssText = 'flex-grow:1;display:flex;justify-content:center;align-items:center;position:relative;overflow:hidden;';
-    bodyDiv.style.cssText = `width:100%;flex-grow:1;display:flex;justify-content:center;align-items:center;position:relative;overflow:hidden;margin-top:10px;padding:-2px;`; // Added width:100%
+    bodyDiv.style.cssText = `width:100%;flex-grow:1;display:flex;justify-content:center;align-items:center;position:relative;overflow:hidden;margin-top:${10*Math.max(1,r)}px;padding:-2px;`; // Added width:100%
     if (isFace) {
       const suitName = card.suit==='♣'?'clubs':card.suit==='♦'?'diamonds':card.suit==='♥'?'hearts':'spades';
       const key = `${card.rank}_${suitName}`;
       if (faceImageCache[key] === true) {
         const img = document.createElement('img');
-        img.src = `${key}.png`;
+        img.src = `${key}.webp`;
         img.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block;';
         bodyDiv.appendChild(img);
       } else {
@@ -664,7 +671,15 @@ function buildCardEl(card) {
   }
   return el;
 }
-window.addEventListener('resize', () => { if (cardSimplified) render(); });
+let drawnSize = '';
+function sizeKey() {
+  updateCardW();
+  return cardW + (cardW > 70 ? '/' + window.innerHeight : '');
+}
+window.addEventListener('resize', () => {
+  if (dragging || sizeKey() === drawnSize) return;
+  render();
+});
 
 function makeSimpleCardEl(card) {
   const isRed = ['♥','♦'].includes(card.suit);
@@ -698,6 +713,21 @@ function updateCardW() {
   if (el && el.offsetWidth > 0) cardW = el.offsetWidth;
 }
 
+const cardScale = () => Math.max(1, cardW / 70);
+
+function colOffsets(col) {
+  const s = cardScale(), cards = tableau[col].slice(0, -1);
+  const up = cards.filter(c => c.faceUp).length, down = cards.length - up;
+  let FU = 24 * s, FD = 16 * s;
+  if (s > 1) {
+    const top = document.getElementById('tableau-row').getBoundingClientRect().top + window.scrollY;
+    const room = window.innerHeight - top - 16 - cardW * 1.4;
+    if (down) FD = Math.max(8 * s, Math.min(FD, (room - up * FU) / down));
+    if (up && !cardSimplified) FU = Math.max(24, Math.min(FU, (room - down * FD) / up));
+  }
+  return { FU, FD };
+}
+
 function detachAllCards() {
   updateCardW();
   document.querySelectorAll('.card').forEach(el => {
@@ -706,6 +736,7 @@ function detachAllCards() {
 }
 
 function render(){
+  drawnSize=sizeKey();
   renderStock();renderWaste();renderFoundations();renderTableau();
   checkAutocomplete();checkWin();
 }
@@ -724,7 +755,7 @@ function renderStock(){
     ce.addEventListener('click',e=>{e.stopPropagation();drawCard();});
     slot.appendChild(ce);
     let cnt=document.createElement('div');
-    cnt.style.cssText='position:absolute;bottom:3px;right:5px;font-size:9px;color:rgba(255,255,255,0.55);pointer-events:none;text-shadow:0 1px 3px rgba(0,0,0,0.9)';
+    cnt.style.cssText='position:absolute;bottom:3px;right:5px;font-size:max(9px,calc(var(--card-w)*0.13));color:rgba(255,255,255,0.55);pointer-events:none;text-shadow:0 1px 3px rgba(0,0,0,0.9)';
     cnt.textContent=stock.length;slot.appendChild(cnt);
   }else{
     const rd=document.createElement('div');
@@ -746,10 +777,10 @@ function renderWaste(){
 
   if(waste.length){
     if(draw3Mode){
-      const FAN=18;
+      const FAN=18*cardScale();
       const visible=waste.slice(-3);
       const extra=(visible.length-1)*FAN;
-      slot.style.width=(70+extra)+'px';
+      slot.style.width=(cardW+extra)+'px';
       visible.forEach((card,i)=>{
         let ce=makeCardEl(card);
         const fromRight=(visible.length-1-i)*FAN;
@@ -777,11 +808,11 @@ function renderWaste(){
 }
 
 function renderFoundations(){
-  const F_OFFSET=2;
+  const F_OFFSET=2*cardScale();
   for(let i=0;i<4;i++){
     let el=document.getElementById('f'+i);
     let f=foundations[i];
-    let totalH=98+Math.max(0,f.length-1)*F_OFFSET;
+    let totalH=98*cardScale()+Math.max(0,f.length-1)*F_OFFSET;
     el.style.height=totalH+'px';el.style.position='relative';
 
     // ensure slot exists
@@ -813,8 +844,8 @@ function renderFoundations(){
 }
 
 function renderTableau(){
-  const FD=16,FU=24;
   for(let col=0;col<7;col++){
+    const {FD,FU}=colOffsets(col);
     let el=document.getElementById('t'+col);
     el.style.height=calcColHeight(col)+'px';el.style.position='relative';
 
@@ -844,9 +875,9 @@ function renderTableau(){
 }
 
 function calcColHeight(col){
-  const FD=16,FU=24;let off=0;
+  const {FD,FU}=colOffsets(col);let off=0;
   for(let i=0;i<tableau[col].length-1;i++)off+=tableau[col][i].faceUp?FU:FD;
-  return Math.max(98,off+98);
+  return off+98*cardScale();
 }
 
 // ── Stock ─────────────────────────────────────────────────────────────────────
@@ -873,21 +904,24 @@ function setupDrag(el,source,col,row){
 }
 
 function startDrag(e,originEl,source,col,row){
-  if(dragState)return; // prevent double-drag
+  if(dragState||e.button)return; // prevent double-drag
   e.stopPropagation();
   let cards=[],fromWaste=false,fromFoundation=false,foundationIdx=null;
   if(source==='waste'){if(!waste.length)return;cards=[waste[waste.length-1]];fromWaste=true;}
   else if(source==='foundation'){let f=foundations[col];if(!f.length)return;cards=[f[f.length-1]];fromFoundation=true;foundationIdx=col;}
   else{cards=tableau[col].slice(row);if(!cards[0].faceUp)return;}
 
-  let cx0=e.touches?e.touches[0].clientX:e.clientX;
-  let cy0=e.touches?e.touches[0].clientY:e.clientY;
+  const touch=!!e.touches,touchId=touch?e.changedTouches[0].identifier:null,listenOn=touch?originEl:document;
+  const pointIn=(ev,list)=>touch?[...ev[list]].find(t=>t.identifier===touchId):ev;
+  const start=pointIn(e,'changedTouches'),cx0=start.clientX,cy0=start.clientY;
   const THRESH=6;
   let committed=false,ghost=null;
   dragState={source,col,row,cards,fromWaste,fromFoundation,foundationIdx};
 
   function commit(){
-    if(committed)return;committed=true;
+    if(committed)return;
+    if(!sourceIntact()){cancel();return;}
+    committed=dragging=true;
 
     dragSourceEls=[];
     if(fromWaste||fromFoundation){
@@ -901,7 +935,7 @@ function startDrag(e,originEl,source,col,row){
     dragState.ox=cx0-rect.left;
     dragState.oy=cy0-rect.top;
 
-    const FU=24*cardW/70;
+    dragState.FU=fromWaste||fromFoundation?0:colOffsets(col).FU;
     dragSourceEls.forEach((el,i)=>{
       el.style.transition='none';
       el.style.position='fixed';
@@ -915,37 +949,42 @@ function startDrag(e,originEl,source,col,row){
   }
 
   function onMove(ev){
-    let cx=ev.touches?ev.touches[0].clientX:ev.clientX;
-    let cy=ev.touches?ev.touches[0].clientY:ev.clientY;
-    if(!committed){if(Math.abs(cx-cx0)>THRESH||Math.abs(cy-cy0)>THRESH)commit();else return;}
+    const point=pointIn(ev,'touches');
+    if(!point)return;
+    if(!touch&&!ev.buttons){cancel();return;}
+    const cx=point.clientX,cy=point.clientY;
+    if(!committed){if(Math.abs(cx-cx0)>THRESH||Math.abs(cy-cy0)>THRESH)commit();if(!committed)return;}
     ev.preventDefault();
-    const FU=24*cardW/70;
     dragSourceEls.forEach((el,i)=>{
       el.style.left=(cx-dragState.ox)+'px';
-      el.style.top=(cy-dragState.oy+i*FU)+'px';
+      el.style.top=(cy-dragState.oy+i*dragState.FU)+'px';
     });
   }
 
+  function stopListening(){
+    listenOn.removeEventListener(touch?'touchmove':'mousemove',onMove);
+    listenOn.removeEventListener(touch?'touchend':'mouseup',onUp);
+    if(touch)listenOn.removeEventListener('touchcancel',onCancel);
+    dragSourceEls.forEach(el=>el.remove());
+    dragSourceEls=[];dragging=false;cancelDrag=null;
+  }
+
+  function cancel(){
+    const moved=committed;
+    stopListening();dragState=null;
+    if(moved)render();
+  }
+
+  function onCancel(ev){if(pointIn(ev,'changedTouches'))cancel();}
+
   function onUp(ev){
-    document.removeEventListener('mousemove',onMove);document.removeEventListener('mouseup',onUp);
-    document.removeEventListener('touchmove',onMove);document.removeEventListener('touchend',onUp);
-
-    if(!committed){dragState=null;return;}
-    if(moveLock){
-      // ghost.remove();
-      dragSourceEls.forEach(el=>{el.style.opacity='';el.style.pointerEvents='';});
-      dragSourceEls.forEach(el=>{if(el.parentNode===document.body)el.parentNode.removeChild(el);});
-      dragSourceEls=[];dragState=null;render();return;
-    }
+    const point=pointIn(ev,'changedTouches');
+    if(!point)return;
+    if(!committed||moveLock||!sourceIntact()){cancel();return;}
+    stopListening();
     moveLock=true;
-    // ghost.remove();
-    // restore source opacity before render redraws
-    dragSourceEls.forEach(el=>{el.style.opacity='';el.style.pointerEvents='';});
-    dragSourceEls.forEach(el=>{if(el.parentNode===document.body)el.parentNode.removeChild(el);});
-    dragSourceEls=[];
 
-    let cx=ev.touches?ev.changedTouches[0].clientX:ev.clientX;
-    let cy=ev.touches?ev.changedTouches[0].clientY:ev.clientY;
+    const cx=point.clientX,cy=point.clientY;
     let dropped=false;
 
     if(cards.length===1){
@@ -971,8 +1010,17 @@ function startDrag(e,originEl,source,col,row){
     moveLock=false;
   }
 
-  document.addEventListener('mousemove',onMove);document.addEventListener('mouseup',onUp);
-  document.addEventListener('touchmove',onMove,{passive:false});document.addEventListener('touchend',onUp);
+  cancelDrag=cancel;
+  listenOn.addEventListener(touch?'touchmove':'mousemove',onMove,{passive:false});
+  listenOn.addEventListener(touch?'touchend':'mouseup',onUp);
+  if(touch)listenOn.addEventListener('touchcancel',onCancel);
+}
+
+function sourceIntact(){
+  if(!dragState)return false;
+  const {fromWaste,fromFoundation,foundationIdx,col,row,cards}=dragState;
+  const now=fromWaste?waste.slice(-1):fromFoundation?foundations[foundationIdx].slice(-1):tableau[col].slice(row);
+  return now.length===cards.length&&now.every((c,i)=>c.faceUp&&cardKey(c)===cardKey(cards[i]));
 }
 
 function removeFromSource(){
@@ -1145,12 +1193,17 @@ function preloadFaceImages(cb) {
     const img = new Image();
     img.onload  = () => { faceImageCache[key] = true;  if(--pending===0) cb(); };
     img.onerror = () => { faceImageCache[key] = false; if(--pending===0) cb(); };
-    img.src = `${key}.png`;
+    img.src = `${key}.webp`;
   }));
 }
 
-preloadFaceImages(() => {
-  newGame();
+let started=false;
+const startOnce=()=>{if(!started){started=true;newGame();}};
+setTimeout(startOnce,2000);
+preloadFaceImages(()=>{
+  if(!started){startOnce();return;}
+  if(cancelDrag)cancelDrag();
+  buildCardCache();render();
 });
 if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 </script>
