@@ -1,4 +1,4 @@
-const CACHE = 'solitaire-v2';
+const CACHE = 'solitaire-v3';
 const FACES = ['J', 'Q', 'K'].flatMap(rank => ['clubs', 'diamonds', 'hearts', 'spades'].map(suit => `./${rank}_${suit}.webp`));
 const ASSETS = ['./', './icon.png', './manifest.json', ...FACES];
 
@@ -26,7 +26,12 @@ async function newest(request) {
   }
 }
 
+async function savedFirst(request) {
+  const cache = await caches.open(CACHE);
+  return await cache.match(request, { ignoreSearch: true }) || newest(request);
+}
+
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
-  if (e.request.method === 'GET' && url.origin === location.origin) e.respondWith(newest(e.request));
+  if (e.request.method === 'GET' && url.origin === location.origin) e.respondWith(url.pathname.endsWith('.webp') ? savedFirst(e.request) : newest(e.request));
 });

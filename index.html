@@ -645,6 +645,7 @@ function buildCardEl(card) {
       const key = `${card.rank}_${suitName}`;
       if (faceImageCache[key] === true) {
         const img = document.createElement('img');
+        img.decoding = 'sync';
         img.src = `${key}.webp`;
         img.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block;';
         bodyDiv.appendChild(img);
@@ -1184,6 +1185,7 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('card-label').textContent = cardSimplified ? 'Stylized Cards' : 'Normal Cards';
 });
 
+const keptFaceImages=[];
 function preloadFaceImages(cb) {
   const faces = ['J','Q','K'];
   const suitNames = ['clubs','diamonds','hearts','spades'];
@@ -1191,6 +1193,7 @@ function preloadFaceImages(cb) {
   faces.forEach(rank => suitNames.forEach(suit => {
     const key = `${rank}_${suit}`;
     const img = new Image();
+    keptFaceImages.push(img);
     img.onload  = () => { faceImageCache[key] = true;  if(--pending===0) cb(); };
     img.onerror = () => { faceImageCache[key] = false; if(--pending===0) cb(); };
     img.src = `${key}.webp`;
