@@ -208,10 +208,12 @@
   </div>
 </div>
 
+<button id="finish-btn" class="win-btn" onclick="doAutocomplete()" style="display:none;position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:500;margin:0;border:1px solid #d4af37;color:#d4af37;border-radius:22px;box-shadow:0 4px 14px rgba(0,0,0,0.4)">AUTOCOMPLETE</button>
+
 <script>
 // ── Constants ─────────────────────────────────────────────────────────────────
 const F_SUITS=['♠','♦','♣','♥'];
-const CARD_BASE='https://deckofcardsapi.com/static/img/';
+const CARD_BASE='cards/';
 const SUIT_CODE={'♠':'S','♥':'H','♦':'D','♣':'C'};
 const RANK_CODE={'A':'A','2':'2','3':'3','4':'4','5':'5','6':'6','7':'7','8':'8','9':'9','10':'0','J':'J','Q':'Q','K':'K'};
 const BACK_URL=CARD_BASE+'back.png';
@@ -278,6 +280,7 @@ function toggleMode(){
     draw3Mode=false;document.getElementById('draw-toggle').classList.remove('on');
     document.getElementById('draw-label').textContent='Draw 1';
   }
+  saveState();
 }
 function toggleDraw(){
   if(winnableMode)return;
@@ -372,6 +375,67 @@ function undoMove(){
   render();
 }
 
+const SAVE_KEY='solitaire-save';
+let started=false;
+const packCard=c=>(c.faceUp?1:0)+c.suit+c.rank;
+const unpackCard=t=>({suit:t[1],rank:t.slice(2),faceUp:t[0]==='1'});
+const mapBoard=(b,f)=>({stock:b.stock.map(f),waste:b.waste.map(f),foundations:b.foundations.map(p=>p.map(f)),tableau:b.tableau.map(p=>p.map(f)),moves:b.moves,score:b.score});
+
+function saveState(){
+  if(!started)return;
+  const settings={singleTapMode,cardSimplified,winnableMode,draw3Mode,stuckMode};
+  const game=gameWon?null:{...mapBoard({stock,waste,foundations,tableau,moves,score},packCard),seconds,autocompleteOffered,history:history.map(h=>mapBoard(h,packCard))};
+  try{localStorage.setItem(SAVE_KEY,JSON.stringify({v:1,settings,game}));}catch(e){}
+}
+
+function readSave(){
+  try{const s=JSON.parse(localStorage.getItem(SAVE_KEY));return s&&s.v===1?s:null;}catch(e){return null;}
+}
+
+function restoreSettings(){
+  const s=readSave()?.settings;
+  if(!s)return;
+  singleTapMode=!!s.singleTapMode;cardSimplified=!!s.cardSimplified;winnableMode=!!s.winnableMode;
+  draw3Mode=!winnableMode&&!!s.draw3Mode;
+  if(['off','deadend','loopdetect'].includes(s.stuckMode))stuckMode=s.stuckMode;
+}
+
+function restoreGame(){
+  const g=readSave()?.game;
+  if(!g)return false;
+  try{
+    const b=mapBoard(g,unpackCard),past=g.history.map(h=>mapBoard(h,unpackCard));
+    const all=[...b.stock,...b.waste,...b.foundations.flat(),...b.tableau.flat()];
+    const valid=all.every(c=>SUITS.includes(c.suit)&&RANKS.includes(c.rank));
+    if(!valid||all.length!==52||new Set(all.map(cardKey)).size!==52||b.foundations.length!==4||b.tableau.length!==7)return false;
+    ({stock,waste,foundations,tableau,moves,score}=b);
+    history=past;seconds=g.seconds||0;autocompleteOffered=!!g.autocompleteOffered;gameWon=false;
+  }catch(e){return false;}
+  startTimer();buildCardCache();render();
+  return true;
+}
+
+function startTimer(){
+  clearInterval(timer);
+  timer=setInterval(()=>{seconds++;},1000);
+}
+
+function syncSettings(){
+  const set=(id,on,text)=>{
+    document.getElementById(id+'-toggle').classList.toggle('on',on);
+    document.getElementById(id+'-label').textContent=text;
+  };
+  set('mode',winnableMode,winnableMode?'Winnable':'Random');
+  set('draw',draw3Mode,draw3Mode?'Draw 3':'Draw 1');
+  set('card',cardSimplified,cardSimplified?'Stylized Cards':'Normal Cards');
+  set('tap',singleTapMode,singleTapMode?'Single Tap':'Double Tap');
+  document.getElementById('draw-toggle-wrap').style.display=winnableMode?'none':'flex';
+  document.getElementById('stuck-select').value=stuckMode;
+}
+
+document.addEventListener('visibilitychange',()=>{if(document.hidden)saveState();});
+window.addEventListener('pagehide',saveState);
+
 function newGame(){
   if(newGameRunning)return;
   newGameRunning=true;
@@ -392,11 +456,7 @@ function newGame(){
   }
   newGameRunning=false;
 
-  timer=setInterval(()=>{
-    seconds++;
-    let m=Math.floor(seconds/60),s=seconds%60;
-    // time-display removed
-  },1000);
+  startTimer();
   buildCardCache();
   render();
 }
@@ -430,6 +490,7 @@ function toggleTapMode() {
   singleTapMode = !singleTapMode;
   document.getElementById('tap-toggle').classList.toggle('on', singleTapMode);
   document.getElementById('tap-label').textContent = singleTapMode ? 'Single Tap' : 'Double Tap';
+  saveState();
 }
 
 function toggleCardGraphics() {
@@ -485,17 +546,31 @@ function allFaceUp(){
   return true;
 }
 function checkAutocomplete(){
-  if(autocompleteOffered)return;
+  const finish=document.getElementById('finish-btn');
+  finish.style.display='none';
+  if(foundations.every(f=>f.length===13))return;
   // In draw3, stock/waste ordering can trap cards — only offer when stock+waste empty too
   const stockWasteEmpty=stock.length===0&&waste.length===0;
   if(allFaceUp()&&(!draw3Mode||stockWasteEmpty)){
+    if(autocompleteOffered){finish.style.display='block';return;}
     autocompleteOffered=true;document.getElementById('autocomplete-popup').classList.add('show');
   }
 }
-function dismissAutocomplete(){document.getElementById('autocomplete-popup').classList.remove('show');}
+function dismissAutocomplete(){document.getElementById('autocomplete-popup').classList.remove('show');checkAutocomplete();}
 
 // ── Stuck detection ───────────────────────────────────────────────────────────
+function foundationMoveHelps(){
+  const loose=[...waste,...stock].map(card=>({card,col:-1}));
+  tableau.forEach((pile,col)=>pile.forEach(card=>{if(card.faceUp)loose.push({card,col});}));
+  return foundations.some(f=>{
+    const top=f[f.length-1];
+    if(!top)return false;
+    return tableau.some((_,tc)=>canPlaceOnTableau([top],tc)&&loose.some(({card,col})=>
+      col!==tc&&isRed(card.suit)!==isRed(top.suit)&&ri(card.rank)===ri(top.rank)-1));
+  });
+}
 function hasValidMoves(){
+  if(foundationMoveHelps())return true;
   // Check every card in waste and stock
   const wastePlusStock = [...waste, ...stock];
   for(const c of wastePlusStock){
@@ -552,7 +627,7 @@ function checkLoop(){
       }
     }
   }
-  if(moves.length!==1)return;
+  if(moves.length!==1||foundationMoveHelps())return;
   // Step 3: simulate the move and check if it flips a card or reveals a foundation play
   const {sc,row,cards}=moves[0];
   const flipsCard=row>0&&!tableau[sc][row-1].faceUp;
@@ -576,7 +651,7 @@ function doAutocomplete(){
 }
 
 // ── DOM helpers ───────────────────────────────────────────────────────────────
-function makeImg(src){let i=document.createElement('img');i.src=src;i.draggable=false;return i;}
+function makeImg(src){let i=document.createElement('img');i.decoding='sync';i.src=src;i.draggable=false;return i;}
 
 function buildCardCache() {
   cardElCache = {};
@@ -739,7 +814,7 @@ function detachAllCards() {
 function render(){
   drawnSize=sizeKey();
   renderStock();renderWaste();renderFoundations();renderTableau();
-  checkAutocomplete();checkWin();
+  checkAutocomplete();checkWin();saveState();
 }
 
 function renderStock(){
@@ -1178,11 +1253,7 @@ document.addEventListener('keydown',e=>{
 document.body.addEventListener('touchmove',e=>e.preventDefault(),{passive:false});
 
 document.addEventListener('DOMContentLoaded', () => {
-  document.getElementById('mode-toggle').classList.toggle('on', winnableMode);
-  document.getElementById('mode-label').textContent = winnableMode ? 'Winnable' : 'Random';
-  document.getElementById('draw-toggle-wrap').style.display = winnableMode ? 'none' : 'flex';
-  document.getElementById('card-toggle').classList.toggle('on', cardSimplified);
-  document.getElementById('card-label').textContent = cardSimplified ? 'Stylized Cards' : 'Normal Cards';
+  syncSettings();
 });
 
 const keptFaceImages=[];
@@ -1200,8 +1271,9 @@ function preloadFaceImages(cb) {
   }));
 }
 
-let started=false;
-const startOnce=()=>{if(!started){started=true;newGame();}};
+restoreSettings();
+if(Math.min(screen.width,screen.height)<600)screen.orientation?.lock?.('portrait').catch(()=>{});
+const startOnce=()=>{if(!started){started=true;if(!restoreGame())newGame();}};
 setTimeout(startOnce,2000);
 preloadFaceImages(()=>{
   if(!started){startOnce();return;}
@@ -1244,7 +1316,7 @@ if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 
     <div class="settings-row">
       <span class="mode-label">Stuck detection</span>
-      <select id="stuck-select" onchange="stuckMode=this.value" style="background:var(--felt,#1a6b3a);color:#fff;border:1px solid rgba(255,255,255,0.2);border-radius:6px;padding:4px 8px;font-size:12px;cursor:pointer;outline:none;">
+      <select id="stuck-select" onchange="stuckMode=this.value;saveState()" style="background:var(--felt,#1a6b3a);color:#fff;border:1px solid rgba(255,255,255,0.2);border-radius:6px;padding:4px 8px;font-size:12px;cursor:pointer;outline:none;">
         <option value="off">Off</option>
         <option value="deadend" selected>Dead End</option>
         <option value="loopdetect">Loop Detect</option>
